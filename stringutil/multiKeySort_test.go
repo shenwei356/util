@@ -1,6 +1,7 @@
 package stringutil
 
 import (
+	"math"
 	"sort"
 	"testing"
 )
@@ -41,6 +42,58 @@ func TestMultiKeySortLengthThenText(t *testing.T) {
 	for i, value := range want {
 		if got := list[i].Value[0]; got != value {
 			t.Fatalf("row %d: got %q, want %q", i, got, value)
+		}
+	}
+}
+
+// TestNumericSortKeys checks both the accepted grammar and the secondary key
+// used when invalid values compare equal.
+func TestNumericSortKeys(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  float64
+	}{
+		{"-1,234.5", -1234.5}, {"+1,000,000e-3", 1000}, {".25", .25}, {"1.", 1}, {"1,000.e+2", 1e5},
+		{"1_11", 111}, {"1_000.2_5", 1000.25}, {"1e1_0", 1e10}, {"0x1_0", 16}, {"0X_FF", 255},
+		{"0b1_0", 2}, {"0B_11", 3}, {"0o1_0", 8}, {"-0O7_0", -56}, {"0X1_0p+1", 32},
+		{"0x1p4", 16}, {"-0X1.8P+1", -3}, {"0xFF", 255}, {"+0B101", 5}, {"-0o10", -8}, {"010", 10},
+		{"Inf", math.Inf(1)}, {"+inf", math.Inf(1)}, {"-Infinity", math.Inf(-1)},
+	} {
+		if got := numericSortKey(tc.input); got != tc.want {
+			t.Errorf("%q: got %v, want %v", tc.input, got, tc.want)
+		}
+	}
+	for _, input := range []string{"1__11", "_1", "1_", "0x", "0o8", "0b102", "0x1_", "0B__1", "1_0,000", "0x1p1024", "0x10000000000000000", "NaN", "1e309", "1,2", "1,23,456", "1234,567", "1.2,345", "1e1,000", ",123", "1,000,", ""} {
+		if !math.IsNaN(numericSortKey(input)) {
+			t.Errorf("accepted %q as a number", input)
+		}
+	}
+}
+
+// Exercise identical ordering with on-demand and cached numeric keys.
+func TestMultiKeyNumericOrder(t *testing.T) {
+	rows := [][]string{
+		{"1__2", "z"}, {"1,2", "a"}, {"1.7976931348623157e308", "max"}, {"1,000", "grouped"},
+		{"20", "plain"}, {"-Inf", "low"}, {"+Inf", "high"}, {"NaN", "n"},
+		{"0x1p4", "c"}, {"1_6", "b"}, {"0b10000", "d"}, {"0o20", "e"}, {"0x10", "f"},
+	}
+	for _, reverse := range []bool{false, true} {
+		types := []SortType{{Index: 0, Number: true, Reverse: reverse}, {Index: 1}}
+		list := make(MultiKeyStringSliceList, len(rows))
+		for i, row := range rows {
+			list[i] = MultiKeyStringSlice{SortTypes: &types, Value: row}
+		}
+		cached := NewMultiKeySorter(rows, types)
+		sort.Sort(list)
+		sort.Sort(cached)
+		want := []string{"low", "b", "c", "d", "e", "f", "plain", "grouped", "max", "high", "a", "n", "z"}
+		if reverse {
+			want = []string{"a", "n", "z", "high", "max", "grouped", "plain", "b", "c", "d", "e", "f", "low"}
+		}
+		for i, id := range want {
+			if a, b := list[i].Value[1], rows[cached.Order()[i]][1]; a != id || b != id {
+				t.Fatalf("reverse=%v row %d: direct %s, cached %s, want %s", reverse, i, a, b, id)
+			}
 		}
 	}
 }
