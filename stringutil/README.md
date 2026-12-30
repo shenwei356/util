@@ -9,6 +9,11 @@ column index and must be valid for every row. Each successive key breaks ties
 from the preceding keys. The default is ascending text order. Set `Reverse`
 on an individual key for descending order.
 
+Natural sorting compares runs of ASCII digits by numeric value, including runs
+longer than an integer can hold. Leading zeros do not break ties. For date keys,
+unparseable dates sort after valid dates in ascending order. With
+`UserDefined` and `IgnoreCase`, unranked values also compare without regard to case.
+
 This example sorts by group, then by descending numeric score, then by natural
 sample ID order. `sort.Stable` preserves the input order of rows tied on all keys.
 

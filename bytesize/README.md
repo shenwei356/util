@@ -29,7 +29,7 @@ Result:
 REGEXP for ByteSize Text
 ----------------------------
 
-    (?i)^\s*([\-\d\.]+)\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$
+    (?i)^\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$
 
 Example:
 
@@ -42,3 +42,13 @@ Example:
     data["- kb"] = -1                  illegal value
     data["1234.2 aB"] = -1             illegal unit
     data["1234.2 Packages"] = -1       illegal unit
+
+
+Integer byte counts
+-------------------
+
+`ParseByteSize` returns an `int` and accepts the optional binary suffix
+`B`, `K`, `M`, or `G` without regard to case. For example, `1.5K` returns
+`1536`. Fractional bytes are truncated and negative sizes return zero.
+Non-finite values and sizes that exceed the platform's `int` range return
+an error.

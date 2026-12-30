@@ -1,7 +1,7 @@
 package pathutil
 
 import (
-	"fmt"
+	"io"
 	"os"
 	"regexp"
 )
@@ -44,22 +44,21 @@ func DirExists(path string) (bool, error) {
 
 // IsEmpty checks if a given path is empty.
 func IsEmpty(path string) (bool, error) {
-	if b, _ := Exists(path); !b {
-		return false, fmt.Errorf("%q path does not exist", path)
-	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		return false, err
 	}
 	if fi.IsDir() {
 		f, err := os.Open(path)
-		defer f.Close()
 		if err != nil {
 			return false, err
 		}
-		list, err := f.Readdir(-1)
-		// f.Close() - see bug fix above
-		return len(list) == 0, nil
+		defer f.Close()
+		_, err = f.Readdirnames(1)
+		if err == io.EOF {
+			return true, nil
+		}
+		return false, err
 	}
 	return fi.Size() == 0, nil
 }
@@ -76,7 +75,7 @@ func IsDir(path string) (bool, error) {
 // ReInvalidPathChars is used to remove invalid path characters
 var ReInvalidPathChars = regexp.MustCompile(`[<>:"/\\\|?\*]+`)
 
-// RemoveInvalidPathChars removes invalid characters for path
+// RemoveInvalidPathChars replaces invalid path characters with literal repl.
 func RemoveInvalidPathChars(s string, repl string) string {
-	return ReInvalidPathChars.ReplaceAllString(s, repl)
+	return ReInvalidPathChars.ReplaceAllLiteralString(s, repl)
 }

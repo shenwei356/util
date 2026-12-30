@@ -113,28 +113,20 @@ func SubSlice(slice []byte, start int, end int) []byte {
 	if start == 0 && end == 0 {
 		return slice
 	}
-	if start == end || (start < 0 && end > 0) {
+	n := len(slice)
+	if start < 0 {
+		start = max(0, n+start)
+	}
+	switch {
+	case end == 0 || end > n:
+		end = n
+	case end < 0:
+		end = max(0, n+end)
+	}
+	if start >= end {
 		return []byte{}
 	}
-	l := len(slice)
-	s, e := start, end
-
-	if s < 0 {
-		s = l + s
-		if s < 1 {
-			s = 0
-		}
-	}
-	if e < 0 {
-		e = l + e
-		if e < 0 {
-			e = 0
-		}
-	}
-	if e == 0 || e > l {
-		e = l
-	}
-	return slice[s:e]
+	return slice[start:end]
 }
 
 // ByteToLower lowers a byte
@@ -179,28 +171,16 @@ func MakeQuerySlice(letters []byte) []byte {
 // Split splits a byte slice by giveen letters.
 // It's much faster than regexp.Split
 func Split(slice []byte, letters []byte) [][]byte {
-	querySlice := MakeQuerySlice(letters)
+	delimiters := byteSet(letters)
 	results := [][]byte{}
 	tmp := []byte{}
 
-	var j int
-	var value byte
-	var sliceSize = len(querySlice)
 	for _, b := range slice {
-		j = int(b)
-		if j >= sliceSize { // not delimiter byte
+		if !delimiters[b] {
 			tmp = append(tmp, b)
-			continue
-		}
-		value = querySlice[j]
-		if value == 0 { // not delimiter byte
-			tmp = append(tmp, b)
-			continue
-		} else {
-			if len(tmp) > 0 {
-				results = append(results, tmp)
-				tmp = []byte{}
-			}
+		} else if len(tmp) > 0 {
+			results = append(results, tmp)
+			tmp = []byte{}
 		}
 	}
 	if len(tmp) > 0 {
@@ -220,19 +200,20 @@ func CountBytes(seq, letters []byte) int {
 		return 0
 	}
 
-	// do not use map
-	querySlice := make([]byte, 256)
-	for i := 0; i < len(letters); i++ {
-		querySlice[int(letters[i])] = letters[i]
-	}
-
-	var g byte
+	set := byteSet(letters)
 	var n int
-	for i := 0; i < len(seq); i++ {
-		g = querySlice[int(seq[i])]
-		if g > 0 { // not gap
+	for _, b := range seq {
+		if set[b] {
 			n++
 		}
 	}
 	return n
+}
+
+func byteSet(letters []byte) [256]bool {
+	var set [256]bool
+	for _, b := range letters {
+		set[b] = true
+	}
+	return set
 }

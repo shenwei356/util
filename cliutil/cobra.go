@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/shenwei356/util/stringutil"
 	"github.com/spf13/cobra"
@@ -130,15 +131,14 @@ func GetFlagCommaSeparatedInts(cmd *cobra.Command, flag string) []int {
 func GetFlagRune(cmd *cobra.Command, flag string) rune {
 	value, err := cmd.Flags().GetString(flag)
 	CheckError(err)
-	if len(value) > 1 {
-		CheckError(fmt.Errorf("value of flag --%s should has length of 1", flag))
+	if value == "" {
+		return 0
 	}
-	var v rune
-	for _, r := range value {
-		v = r
-		break
+	r, width := utf8.DecodeRuneInString(value)
+	if width != len(value) || (r == utf8.RuneError && width == 1) {
+		CheckError(fmt.Errorf("value of flag --%s must be one Unicode character", flag))
 	}
-	return v
+	return r
 }
 
 func GetFlagFloat64(cmd *cobra.Command, flag string) float64 {

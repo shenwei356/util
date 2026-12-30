@@ -1,7 +1,8 @@
 package bytesize
 
 import (
-	// "fmt"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,34 @@ func Test2(t *testing.T) {
 			}
 		}
 		// fmt.Printf("%s\t%.2f\t%.2f\n", s, info, size)
+	}
+}
+
+func TestParseRejectsMalformedAndOverflowingSizes(t *testing.T) {
+	for _, input := range []string{".", "1.2.3 KB", strings.Repeat("9", 309), "1" + strings.Repeat("0", 300) + "YB"} {
+		if _, err := Parse([]byte(input)); err == nil {
+			t.Errorf("Parse accepted %q", input)
+		}
+	}
+}
+
+func TestParseByteSizeLimits(t *testing.T) {
+	maxInt := int(^uint(0) >> 1)
+	maxText := strconv.Itoa(maxInt)
+	aboveMax := strconv.FormatUint(uint64(maxInt)+1, 10)
+	for _, input := range []string{"NaN", "+Inf", "-Inf", aboveMax, "999999999999G"} {
+		if _, err := ParseByteSize(input); err == nil {
+			t.Errorf("ParseByteSize accepted %q", input)
+		}
+	}
+	cases := map[string]int{maxText: maxInt, "1.5K": 1536, "1.99999999999999999999": 1, "-1": 0, "010": 10, "0x1.8p1": 3}
+	if strconv.IntSize == 64 {
+		v := int64(9007199254740993)
+		cases["9007199254740993"] = int(v)
+	}
+	for input, want := range cases {
+		if got, err := ParseByteSize(input); err != nil || got != want {
+			t.Errorf("ParseByteSize(%q) = %d, %v; want %d", input, got, err, want)
+		}
 	}
 }

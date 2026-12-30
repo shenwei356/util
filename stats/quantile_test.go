@@ -4,8 +4,6 @@ import (
 	"math"
 	"math/rand"
 	"testing"
-
-	stats2 "github.com/montanaflynn/stats"
 )
 
 type testCase struct {
@@ -127,44 +125,64 @@ func Test(t *testing.T) {
 	}
 }
 
-var cases2 = []testCase{
-	{
-		data: []float64{},
-	},
-	{
-		data: []float64{0.8},
-	},
-	{
-		data: []float64{1, 2},
-	},
-	{
-		data: []float64{1, 2, 3},
-	},
-	{
-		data: []float64{1, 2, 3, 3, 4, 5, 6, 7, 5},
-	},
-	{
-		data: []float64{0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 7, 4, 2, 1, 4, 5, 6, 6, 4, 2, 2, 4, 10},
-	},
+func TestQuantilerP90(t *testing.T) {
+	cases := []struct {
+		data []float64
+		want float64
+	}{
+		{nil, 0},
+		{[]float64{0.8}, 0.8},
+		{[]float64{2, 1}, 1.5},
+		{[]float64{3, 1, 2}, 2.5},
+		{[]float64{1, 2, 3, 3, 4, 5, 6, 7, 5}, 6.5},
+		{[]float64{0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 7, 4, 2, 1, 4, 5, 6, 6, 4, 2, 2, 4, 10}, 6},
+	}
+	q := NewQuantiler()
+	for _, tc := range cases {
+		q.Reset()
+		for _, value := range tc.data {
+			q.Add(value)
+		}
+		if got := q.Percentile(90); got != tc.want {
+			t.Errorf("P90 of %v = %g, want %g", tc.data, got, tc.want)
+		}
+	}
 }
 
-func Test2(t *testing.T) {
-	stats := NewQuantiler()
+func TestQuantilerExtremaAndMedianLimits(t *testing.T) {
+	q := NewQuantiler()
+	q.Add(-5)
+	q.Add(-2)
+	if got := q.Max(); got != -2 {
+		t.Errorf("max = %v, want -2", got)
+	}
+	q.Reset()
+	q.Add(math.NaN())
+	q.Add(-2)
+	q.Add(math.NaN())
+	if q.Min() != -2 || q.Max() != -2 {
+		t.Errorf("extrema around NaN = %v, %v; want both -2", q.Min(), q.Max())
+	}
+	q.Reset()
+	q.Add(math.Inf(1))
+	if !math.IsInf(q.Min(), 1) {
+		t.Errorf("min = %v, want +Inf", q.Min())
+	}
+	q.Reset()
+	q.Add(math.MaxFloat64 / 2)
+	q.Add(math.MaxFloat64)
+	if got := q.Median(); got != math.MaxFloat64*0.75 {
+		t.Errorf("median = %v, want %v", got, math.MaxFloat64*0.75)
+	}
+}
 
-	for i, _case := range cases2 {
-		rand.Shuffle(len(_case.data), func(i, j int) {
-			_case.data[i], _case.data[j] = _case.data[j], _case.data[i]
-		})
-
-		stats.Reset()
-		for _, l := range _case.data {
-			stats.Add(l)
-		}
-
-		p90 := stats.Percentile(90)
-		pp90, _ := stats2.Percentile(_case.data, 90)
-		if math.Abs(p90-pp90) > 0.001 {
-			t.Errorf("case %d: p90 mismatch: %f != %f", i, p90, pp90)
+func TestQuantilerPercentileNearRank(t *testing.T) {
+	q := NewQuantiler()
+	q.Add(10)
+	q.Add(20)
+	for p, want := range map[float64]float64{25: 10, 50: 10, 50.01: 15, 100: 20} {
+		if got := q.Percentile(p); got != want {
+			t.Errorf("percentile %v = %v, want %v", p, got, want)
 		}
 	}
 }

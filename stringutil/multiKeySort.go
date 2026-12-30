@@ -5,11 +5,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/araddon/dateparse"
-	"github.com/shenwei356/natsort"
 )
 
 // SortType defines the sort type
@@ -101,11 +99,9 @@ func (s *MultiKeySorter) Less(i, j int) bool {
 // Both entry points use the same comparison rules. The legacy list parses
 // numbers on demand because its rows can be modified between comparisons.
 func lessByKeys(types []SortType, left, right []string, numbers [][]float64, i, j int) bool {
-	var err, err2 error
 	var v int
 	var a, b int
 	var okA, okB bool
-	var ta, tb time.Time
 	for k, t := range types {
 		if t.Length {
 			a = utf8.RuneCountInString(left[t.Index])
@@ -118,21 +114,7 @@ func lessByKeys(types []SortType, left, right []string, numbers [][]float64, i, 
 				v = 1
 			}
 		} else if t.Natural {
-			if t.IgnoreCase {
-				v = strings.Compare(strings.ToLower(left[t.Index]),
-					strings.ToLower(right[t.Index]))
-			} else {
-				v = strings.Compare(left[t.Index], right[t.Index])
-			}
-			if v == 0 {
-				continue
-			}
-
-			if natsort.Compare(left[t.Index], right[t.Index], t.IgnoreCase) {
-				v = -1
-			} else {
-				v = 1
-			}
+			v = compareNatural(left[t.Index], right[t.Index], t.IgnoreCase)
 		} else if t.Number {
 			var x, y float64
 			if numbers == nil {
@@ -156,48 +138,36 @@ func lessByKeys(types []SortType, left, right []string, numbers [][]float64, i, 
 				v = -1
 			}
 		} else if t.Date {
-			ta, err = dateparse.ParseLocal(left[t.Index])
-			tb, err2 = dateparse.ParseLocal(right[t.Index])
-			if err != nil {
-				if err2 != nil {
-					v = -1
-				} else {
-					v = 1
-				}
-			} else if err2 != nil {
-				v = -1
-			}
-			if ta.Before(tb) {
-				v = -1
-			} else if ta.Equal(tb) {
+			ta, errA := dateparse.ParseLocal(left[t.Index])
+			tb, errB := dateparse.ParseLocal(right[t.Index])
+			switch {
+			case errA != nil && errB != nil:
 				v = 0
-			} else {
+			case errA != nil:
 				v = 1
+			case errB != nil:
+				v = -1
+			default:
+				v = ta.Compare(tb)
 			}
 		} else if t.UserDefined {
+			x, y := left[t.Index], right[t.Index]
 			if t.IgnoreCase {
-				a, okA = t.Levels[strings.ToLower(left[t.Index])]
-				b, okB = t.Levels[strings.ToLower(right[t.Index])]
-			} else {
-				a, okA = t.Levels[left[t.Index]]
-				b, okB = t.Levels[right[t.Index]]
+				x, y = strings.ToLower(x), strings.ToLower(y)
 			}
-			if okA {
-				if okB {
-					if a < b {
-						v = -1
-					} else if a == b {
-						v = 0
-					} else {
-						v = 1
-					}
-				} else {
-					v = -1
-				}
-			} else if okB {
+			a, okA = t.Levels[x]
+			b, okB = t.Levels[y]
+			switch {
+			case !okA && !okB:
+				v = strings.Compare(x, y)
+			case !okA:
 				v = 1
-			} else {
-				v = strings.Compare(left[t.Index], right[t.Index])
+			case !okB || a < b:
+				v = -1
+			case a > b:
+				v = 1
+			default:
+				v = 0
 			}
 		} else {
 			if t.IgnoreCase {

@@ -14,10 +14,9 @@ var (
 
 // ByteCoder is used to convert betweeen byte and int
 type ByteCoder struct {
-	Alphabet           []byte
-	alphabetQuerySlice []byte
-	bytes2int          []int
-	int2bytes          []byte
+	Alphabet  []byte
+	bytes2int []int // One-based codes reserve zero for a missing byte.
+	int2bytes []byte
 }
 
 // NewByteCoder Create a ByteCoder type
@@ -31,36 +30,20 @@ func NewByteCoder(alphabet []byte) (*ByteCoder, error) {
 		m[a] = struct{}{}
 	}
 
-	max := -1
-	var b int
+	alphabet2 := make([]byte, 0, len(m))
 	for a := range m {
-		b = int(a)
-		if max < b {
-			max = b
-		}
+		alphabet2 = append(alphabet2, a)
 	}
-
-	alphabet2 := make([]byte, len(m))
-	slice := make([]byte, max+1)
-	i := 0
-	for a := range m {
-		slice[a-'\x00'] = a
-
-		alphabet2[i] = a
-		i++
-	}
-
 	sort.Sort(ByteSlice(alphabet2))
 
-	bytes2int := make([]int, max+1)
-	int2bytes := make([]byte, len(m))
+	bytes2int := make([]int, int(alphabet2[len(alphabet2)-1])+1)
 	for i, a := range alphabet2 {
-		bytes2int[a-'\x00'] = i
-		int2bytes[i] = a
+		bytes2int[a] = i + 1
 	}
 
-	return &ByteCoder{Alphabet: alphabet2, alphabetQuerySlice: slice,
-		bytes2int: bytes2int, int2bytes: int2bytes}, nil
+	return &ByteCoder{
+		Alphabet: alphabet2, bytes2int: bytes2int, int2bytes: append([]byte(nil), alphabet2...),
+	}, nil
 }
 
 func (coder *ByteCoder) String() string {
@@ -71,14 +54,10 @@ func (coder *ByteCoder) String() string {
 func (coder *ByteCoder) Encode(s []byte) ([]int, error) {
 	code := make([]int, len(s))
 	for i, b := range s {
-		if int(b) > len(coder.alphabetQuerySlice) {
+		if int(b) >= len(coder.bytes2int) || coder.bytes2int[b] == 0 {
 			return nil, ErrInvalideLetter
 		}
-		v := coder.alphabetQuerySlice[b-'\x00']
-		if v == 0 {
-			return nil, ErrInvalideLetter
-		}
-		code[i] = coder.bytes2int[v]
+		code[i] = coder.bytes2int[b] - 1
 	}
 	return code, nil
 }
@@ -87,14 +66,10 @@ func (coder *ByteCoder) Encode(s []byte) ([]int, error) {
 func (coder *ByteCoder) Decode(code []int) ([]byte, error) {
 	bytes := make([]byte, len(code))
 	for i, b := range code {
-		if b >= len(coder.int2bytes) {
+		if b < 0 || b >= len(coder.int2bytes) {
 			return nil, ErrInvalideCode
 		}
-		v := coder.int2bytes[b]
-		if v == 0 {
-			return nil, ErrInvalideCode
-		}
-		bytes[i] = v
+		bytes[i] = coder.int2bytes[b]
 	}
 	return bytes, nil
 }

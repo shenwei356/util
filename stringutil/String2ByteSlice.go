@@ -1,10 +1,6 @@
 package stringutil
 
-import (
-	"bytes"
-
-	"github.com/shenwei356/natsort"
-)
+import "bytes"
 
 // String2ByteSlice is for sortint of string-[]byte pairs
 type String2ByteSlice struct {
@@ -24,7 +20,7 @@ var IgnoreCase = false
 func (list String2ByteSliceList) Len() int { return len(list) }
 func (list String2ByteSliceList) Less(i, j int) bool {
 	if NaturalOrder {
-		return natsort.Compare(list[i].Key, list[j].Key, IgnoreCase)
+		return compareNatural(list[i].Key, list[j].Key, IgnoreCase) < 0
 	}
 	return list[i].Key < list[j].Key
 }
@@ -40,7 +36,7 @@ type ReversedString2ByteSliceList struct {
 // Less ...
 func (list ReversedString2ByteSliceList) Less(i, j int) bool {
 	if NaturalOrder {
-		return !natsort.Compare(list.String2ByteSliceList[i].Key, list.String2ByteSliceList[j].Key, IgnoreCase)
+		return compareNatural(list.String2ByteSliceList[i].Key, list.String2ByteSliceList[j].Key, IgnoreCase) > 0
 	}
 	return list.String2ByteSliceList[i].Key > list.String2ByteSliceList[j].Key
 }

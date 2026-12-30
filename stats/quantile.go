@@ -34,7 +34,6 @@ func NewQuantiler() *Quantiler {
 		count:     make(map[float64]float64, 1024),
 		counts:    make([]valueCount, 0, 1024),
 		accCounts: make([]valueCount, 0, 1024),
-		min:       math.MaxFloat64,
 	}
 }
 
@@ -45,7 +44,7 @@ func (stats *Quantiler) Reset() {
 	// 	delete(stats.count, k)
 	// }
 	stats.n = 0
-	stats.min = math.MaxFloat64
+	stats.min = 0
 	stats.max = 0
 	stats.sum = 0
 	stats.counts = stats.counts[:0]
@@ -59,10 +58,10 @@ func (stats *Quantiler) Add(value float64) {
 	stats.sum += value
 	stats.count[value]++
 
-	if value > stats.max {
+	if stats.n == 1 || math.IsNaN(stats.max) || value > stats.max {
 		stats.max = value
 	}
-	if value < stats.min {
+	if stats.n == 1 || math.IsNaN(stats.min) || value < stats.min {
 		stats.min = value
 	}
 
@@ -227,7 +226,12 @@ func (stats *Quantiler) getValue(even bool, iMedianL uint64, iMedianR uint64) fl
 		if flag {
 			// the middle two having different value.
 			// example: 1, 2, 3, 4 or 1, 2
-			return (data.Value + prev) / 2
+			sum := data.Value + prev
+			if math.IsInf(sum, 0) && !math.IsInf(data.Value, 0) && !math.IsInf(prev, 0) {
+				// Halve finite values first only when their sum would overflow.
+				return data.Value/2 + prev/2
+			}
+			return sum / 2
 		}
 
 		if accCount >= float64(iMedianL+1) {
@@ -252,7 +256,7 @@ func (stats *Quantiler) getValue(even bool, iMedianL uint64, iMedianR uint64) fl
 }
 
 func (stats *Quantiler) Percentile(percent float64) float64 {
-	if percent <= 0 || percent > 100 {
+	if !(percent > 0 && percent <= 100) {
 		panic("invalid percentile")
 	}
 	if !stats.sorted {
@@ -266,17 +270,10 @@ func (stats *Quantiler) Percentile(percent float64) float64 {
 		return float64(stats.counts[0].Value)
 	}
 
-	i0 := float64(stats.n) * percent / 100
-	i := math.Floor(i0)
-
-	even := math.Abs(i0-i) > 0.001
-	var iMedianL, iMedianR uint64 // 0-based
-	if even {
-		iMedianL = uint64(i) - 1
-		iMedianR = uint64(i)
-	} else {
-		iMedianL = uint64(i - 1)
+	rank := float64(stats.n) * percent / 100
+	if rank < 1 {
+		return stats.counts[0].Value
 	}
-
-	return stats.getValue(even, iMedianL, iMedianR)
+	lower := uint64(rank)
+	return stats.getValue(rank != float64(lower), lower-1, lower)
 }

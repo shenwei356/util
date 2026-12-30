@@ -97,3 +97,42 @@ func TestMultiKeyNumericOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiKeySortNaturalTiesAndLargeNumbers(t *testing.T) {
+	rows := [][]string{{"02", "20"}, {"2", "1"}, {"150000000000000000000", "0"}, {"10", "0"}}
+	keys := []SortType{{Index: 0, Natural: true}, {Index: 1, Number: true}}
+	indexed := NewMultiKeySorter(rows, keys)
+	direct := make(MultiKeyStringSliceList, len(rows))
+	for i, row := range rows {
+		direct[i] = MultiKeyStringSlice{SortTypes: &keys, Value: row}
+	}
+	if indexed.Less(0, 1) || !indexed.Less(1, 0) || indexed.Less(2, 0) {
+		t.Fatal("natural comparison must honor later keys and compare large digit runs numerically")
+	}
+	sort.Stable(indexed)
+	sort.Stable(direct)
+	for i, want := range []int{1, 0, 3, 2} {
+		if indexed.Order()[i] != want || direct[i].Value[0] != rows[want][0] {
+			t.Fatalf("row %d: indexed order %v, direct row %v", i, indexed.Order(), direct[i].Value)
+		}
+	}
+}
+
+func TestMultiKeySortFallbacks(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		key  SortType
+		rows [][]string
+	}{
+		{"invalid dates after valid", SortType{Index: 0, Date: true}, [][]string{{"bad", "1"}, {"2025-01-01", "0"}}},
+		{"case-insensitive unranked ties", SortType{Index: 0, UserDefined: true, IgnoreCase: true, Levels: map[string]int{"known": 0}}, [][]string{{"A", "2"}, {"a", "1"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewMultiKeySorter(tt.rows, []SortType{tt.key, {Index: 1, Number: true}})
+			sort.Stable(s)
+			if s.Order()[0] != 1 {
+				t.Fatalf("order = %v, want [1 0]", s.Order())
+			}
+		})
+	}
+}

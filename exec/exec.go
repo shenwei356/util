@@ -1,14 +1,10 @@
-// Package exec runs external commands. It wraps os.exec to
-// allow using full command string as arguments,
-// and provides functions
-// of providing (stdin, stdout, stderr) channel for
-// (stdin, stdout, stderr) pipe.
+// Package exec wraps os/exec with command string parsing and channel I/O.
 //
-// Attention, this package is experimental.
+// This package is experimental.
 package exec
 
 import (
-	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"os/exec"
@@ -17,162 +13,234 @@ import (
 
 type Cmd struct {
 	*exec.Cmd
+
+	stdinDone chan struct{}
 }
 
-// Command returns the Cmd struct to execute the command.
-// No need to split the path and arguments.
-// The error may be caused by unclosed quote.
+// Command parses an executable name and arguments with single or double quotes.
 func Command(name string) (*Cmd, error) {
 	path, argv, err := parseCommandName(name)
 	if err != nil {
 		return nil, err
 	}
-	return &Cmd{exec.Command(path, argv...)}, nil
+	return &Cmd{Cmd: exec.Command(path, argv...)}, nil
 }
 
-// StdoutChannel returns a channel that will be connected to
-// the command's standard error when the command starts.
-// It closes when StdoutPipe closed.
+func (c *Cmd) Start() error {
+	err := c.Cmd.Start()
+	if err != nil && c.Process == nil {
+		c.finishChannels()
+	}
+	return err
+}
+
+func (c *Cmd) Wait() error {
+	err := c.Cmd.Wait()
+	if c.ProcessState != nil {
+		c.finishChannels()
+	}
+	return err
+}
+
+func (c *Cmd) Run() error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Wait()
+}
+
+func (c *Cmd) Output() ([]byte, error) {
+	if c.Stdout != nil {
+		return c.Cmd.Output()
+	}
+	output, err := c.Cmd.Output()
+	c.finishChannels()
+	return output, err
+}
+
+func (c *Cmd) CombinedOutput() ([]byte, error) {
+	if c.Stdout != nil || c.Stderr != nil {
+		return c.Cmd.CombinedOutput()
+	}
+	output, err := c.Cmd.CombinedOutput()
+	c.finishChannels()
+	return output, err
+}
+
+func (c *Cmd) finishChannels() {
+	if c.stdinDone != nil {
+		close(c.stdinDone)
+		c.stdinDone = nil
+	}
+	if stdout, ok := c.Stdout.(*lineOutput); ok {
+		stdout.finish()
+	}
+	if stderr, ok := c.Stderr.(*lineOutput); ok {
+		stderr.finish()
+	}
+}
+
+// StdoutChannel returns standard output as lines, including their line endings.
 func (c *Cmd) StdoutChannel() (chan string, error) {
-	ch := make(chan string, 100)
-	pipe, err := c.StdoutPipe()
-	if err != nil {
-		return nil, err
+	if c.Stdout != nil {
+		return nil, errors.New("exec: Stdout already set")
 	}
-	reader := bufio.NewReader(pipe)
-	go func() {
-		for {
-			str, err := reader.ReadString('\n')
-			if err != nil {
-				if err == io.EOF {
-					if str != "" {
-						ch <- str
-					}
-				}
-				close(ch)
-				return
-			}
-			if str != "" {
-				ch <- str
-			}
-		}
-	}()
-	return ch, nil
+	if c.Process != nil {
+		return nil, errors.New("exec: StdoutChannel after process started")
+	}
+	writer, lines := newLineOutput()
+	c.Stdout = writer
+	return lines, nil
 }
 
-// StderrChannel returns a channel that will be connected to
-// the command's standard error when the command starts.
-// It closes when StderrPipe closed.
+// StderrChannel returns standard error as lines, including their line endings.
 func (c *Cmd) StderrChannel() (chan string, error) {
-	ch := make(chan string, 100)
-	pipe, err := c.StderrPipe()
-	if err != nil {
-		return nil, err
+	if c.Stderr != nil {
+		return nil, errors.New("exec: Stderr already set")
 	}
-	reader := bufio.NewReader(pipe)
-	go func() {
-		for {
-			str, err := reader.ReadString('\n')
-			if err != nil {
-				if err == io.EOF {
-					if str != "" {
-						ch <- str
-					}
-				}
-				close(ch)
-				return
-			}
-			if str != "" {
-				ch <- str
-			}
-		}
-	}()
-	return ch, nil
+	if c.Process != nil {
+		return nil, errors.New("exec: StderrChannel after process started")
+	}
+	writer, lines := newLineOutput()
+	c.Stderr = writer
+	return lines, nil
 }
 
-// StdinChannel returns a channel that will be connected to
-// the command's standard error when the command starts.
+// StdinChannel returns a channel for writing standard input. Close the channel
+// to deliver EOF to the command after the last write.
 func (c *Cmd) StdinChannel() (chan string, error) {
-	ch := make(chan string, 100)
 	pipe, err := c.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	writer := bufio.NewWriter(pipe)
+	ch, done := make(chan string, 100), make(chan struct{})
+	c.stdinDone = done
 	go func() {
+		defer pipe.Close()
 		for {
 			select {
-			case str := <-ch:
-				writer.WriteString(str)
+			case str, ok := <-ch:
+				if !ok {
+					return
+				}
+				if _, err := io.WriteString(pipe, str); err != nil {
+					return
+				}
+			case <-done:
+				return
 			}
 		}
 	}()
 	return ch, nil
 }
 
-// parseCommandName split the full command into path and arguments.
-func parseCommandName(name string) (string, []string, error) {
-	if len(strings.Trim(name, " ")) == 0 {
-		return "", nil, errors.New("no command given")
-	}
+// lineOutput lets os/exec drain the pipe before Wait returns, even when the
+// caller reads the channel later. Pending lines are buffered in memory.
+type lineOutput struct {
+	pending chan string
+	partial bytes.Buffer
+}
 
-	var (
-		quoted    bool = false
-		quotation rune
-		tmp       []rune   = make([]rune, 0)
-		argv      []string = make([]string, 0)
-	)
-	for _, b := range name {
-		switch b {
-		case ' ':
-			if quoted {
-				tmp = append(tmp, b)
-			} else {
-				if len(strings.Trim(string(tmp), " ")) > 0 {
-					argv = append(argv, string(tmp))
-				}
-				tmp = make([]rune, 0)
+func newLineOutput() (*lineOutput, chan string) {
+	output := &lineOutput{pending: make(chan string)}
+	lines := make(chan string, 100)
+	go func(input <-chan string) {
+		defer close(lines)
+		var queue []string
+		for input != nil || len(queue) != 0 {
+			var send chan<- string
+			var next string
+			if len(queue) != 0 {
+				send, next = lines, queue[0]
 			}
-		case '"':
-			if quoted {
-				if quotation == '"' {
-					quoted, quotation = false, '_'
-					argv = append(argv, string(tmp))
-					tmp = make([]rune, 0)
+			select {
+			case line, ok := <-input:
+				if !ok {
+					input = nil
 				} else {
-					tmp = append(tmp, b)
+					queue = append(queue, line)
 				}
-			} else {
-				quoted, quotation = true, '"'
+			case send <- next:
+				queue[0] = ""
+				queue = queue[1:]
+				if len(queue) == 0 {
+					queue = nil
+				}
 			}
-		case '\'':
-			if quoted {
-				if quotation == '\'' {
-					quoted, quotation = false, '_'
-					argv = append(argv, string(tmp))
-					tmp = make([]rune, 0)
-				} else {
-					tmp = append(tmp, b)
-				}
+		}
+	}(output.pending)
+	return output, lines
+}
+
+func (o *lineOutput) Write(p []byte) (int, error) {
+	size := len(p)
+	for len(p) != 0 {
+		end := bytes.IndexByte(p, '\n') + 1
+		if end == 0 {
+			o.partial.Write(p)
+			break
+		}
+		if o.partial.Len() == 0 {
+			o.pending <- string(p[:end])
+		} else {
+			o.partial.Write(p[:end])
+			o.pending <- o.partial.String()
+			o.partial.Reset()
+		}
+		p = p[end:]
+	}
+	return size, nil
+}
+
+func (o *lineOutput) finish() {
+	if o.pending == nil {
+		return
+	}
+	if o.partial.Len() != 0 {
+		o.pending <- o.partial.String()
+		o.partial = bytes.Buffer{}
+	}
+	close(o.pending)
+	o.pending = nil
+}
+
+// Quoted and unquoted fragments of the same argument share one buffer.
+func parseCommandName(name string) (string, []string, error) {
+	var quotation byte
+	var word strings.Builder
+	var argv []string
+	haveWord := false
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		switch {
+		case quotation != 0:
+			if b == quotation {
+				quotation = 0
 			} else {
-				quoted, quotation = true, '\''
+				word.WriteByte(b)
+			}
+		case b == '\'' || b == '"':
+			quotation = b
+			haveWord = true
+		case b == ' ' || b == '\t' || b == '\n' || b == '\r':
+			if haveWord {
+				argv = append(argv, word.String())
+				word.Reset()
+				haveWord = false
 			}
 		default:
-			tmp = append(tmp, b)
+			word.WriteByte(b)
+			haveWord = true
 		}
 	}
-	if len(strings.Trim(string(tmp), " ")) > 0 {
-		argv = append(argv, string(tmp))
+	if quotation != 0 {
+		return "", nil, errors.New("unclosed quote")
 	}
-
-	path := argv[0]
-	var arg []string
-	if len(argv) > 1 {
-		arg = argv[1:]
+	if haveWord {
+		argv = append(argv, word.String())
 	}
-
-	if quoted {
-		return path, arg, errors.New("unclosed quote")
+	if len(argv) == 0 || argv[0] == "" {
+		return "", nil, errors.New("no command given")
 	}
-	return path, arg, nil
+	return argv[0], argv[1:], nil
 }
