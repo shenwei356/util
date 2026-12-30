@@ -30,3 +30,27 @@ func TestGetFlagRune(t *testing.T) {
 		}
 	}
 }
+
+func TestFloatBoundsRejectNaN(t *testing.T) {
+	if mode := os.Getenv("UTIL_TEST_FLOAT_BOUNDS"); mode != "" {
+		var cmd cobra.Command
+		cmd.Flags().Float64("number", 0, "")
+		if err := cmd.Flags().Set("number", "NaN"); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "positive" {
+			GetFlagPositiveFloat64(&cmd, "number")
+		} else {
+			GetFlagNonNegativeFloat64(&cmd, "number")
+		}
+		return
+	}
+	for _, mode := range []string{"positive", "nonnegative"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestFloatBoundsRejectNaN$")
+		cmd.Env = append(os.Environ(), "UTIL_TEST_FLOAT_BOUNDS="+mode)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte("0")) {
+			t.Errorf("%s check: error %v, output %s", mode, err, out)
+		}
+	}
+}

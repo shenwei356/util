@@ -12,6 +12,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	gzip "github.com/klauspost/pgzip"
+	"github.com/shenwei356/xopen"
 	"github.com/ulikunitz/xz"
 )
 
@@ -120,5 +121,53 @@ func TestReadKVsPreservesTextAndOtherCompressionFormats(t *testing.T) {
 				t.Fatalf("keys or values changed, error: %v", err)
 			}
 		})
+	}
+}
+
+func TestReadKVsBzip2AndLZ4(t *testing.T) {
+	for _, ext := range []string{".bz2", ".lz4"} {
+		t.Run(ext, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "pairs"+ext)
+			w, err := xopen.Wopen(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, writeErr := io.WriteString(w, "k\tv\n")
+			if err := errors.Join(writeErr, w.Close()); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadKVs(file, false)
+			if err != nil || len(got) != 1 || got["k"] != "v" {
+				t.Fatalf("ReadKVs = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReadKVsCommand(t *testing.T) {
+	if os.Getenv("UTIL_KV_TEST_COMMAND") != "" {
+		switch arg := os.Args[len(os.Args)-1]; arg {
+		case "empty":
+			os.Exit(0)
+		case "fail":
+			os.Exit(3)
+		default:
+			if _, err := io.WriteString(os.Stdout, "key\t"+arg+"\n"); err != nil {
+				os.Exit(4)
+			}
+			os.Exit(0)
+		}
+	}
+	t.Setenv("UTIL_KV_TEST_COMMAND", "1")
+	command := `|"` + os.Args[0] + `" -test.run=^TestReadKVsCommand$ -- `
+	got, err := ReadKVs(command+`"a\tb"`, false)
+	if err != nil || got["key"] != `a\tb` {
+		t.Fatalf("command output = %q, %v", got, err)
+	}
+	if got, err := ReadKVs(command+"empty", false); err != nil || len(got) != 0 {
+		t.Fatalf("empty command output = %q, %v", got, err)
+	}
+	if _, err := ReadKVs(command+"fail", false); err == nil {
+		t.Fatal("nonzero command exit was discarded")
 	}
 }

@@ -18,11 +18,9 @@ func Split(slice string, letters string) []string {
 	return result2
 }
 
-// Str2Bytes convert string to byte slice. Warning: it's unsafe!!!
+// Str2Bytes returns a read-only view of s without copying. Do not modify its bytes.
 func Str2Bytes(s string) []byte {
-	x := (*[2]uintptr)(unsafe.Pointer(&s))
-	h := [3]uintptr{x[0], x[1], x[1]}
-	return *(*[]byte)(unsafe.Pointer(&h))
+	return unsafe.Slice(unsafe.StringData(s), len(s))
 }
 
 // ReverseStringSlice reverses StringSlice

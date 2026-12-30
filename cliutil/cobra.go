@@ -57,7 +57,7 @@ func GetFlagPositiveInt(cmd *cobra.Command, flag string) int {
 func GetFlagPositiveFloat64(cmd *cobra.Command, flag string) float64 {
 	value, err := cmd.Flags().GetFloat64(flag)
 	CheckError(err)
-	if value <= 0 {
+	if !(value > 0) {
 		CheckError(fmt.Errorf("value of flag --%s should be greater than 0", flag))
 	}
 	return value
@@ -75,8 +75,8 @@ func GetFlagNonNegativeInt(cmd *cobra.Command, flag string) int {
 func GetFlagNonNegativeFloat64(cmd *cobra.Command, flag string) float64 {
 	value, err := cmd.Flags().GetFloat64(flag)
 	CheckError(err)
-	if value < 0 {
-		CheckError(fmt.Errorf("value of flag --%s should be greater than or equal to ", flag))
+	if !(value >= 0) {
+		CheckError(fmt.Errorf("value of flag --%s should be greater than or equal to 0", flag))
 	}
 	return value
 }

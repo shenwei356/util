@@ -26,6 +26,8 @@ func TestCommandQuotedFragments(t *testing.T) {
 // Re-enter the test binary so the channel tests need no external utilities.
 func TestChannelChild(t *testing.T) {
 	switch os.Getenv("UTIL_EXEC_TEST_CHILD") {
+	case "exit":
+		// Exit without reading stdin.
 	case "copy":
 		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
 			os.Exit(1)
@@ -121,5 +123,33 @@ func TestOutputChannelClosesOnStartFailure(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("stderr channel did not close")
+	}
+}
+
+func TestStdinProducerCanStopOnChildExit(t *testing.T) {
+	cmd := channelChild(t, "exit")
+	input, stopped, err := cmd.StdinChannelWithDone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	producer := make(chan struct{})
+	go func() {
+		defer close(producer)
+		defer close(input)
+		for {
+			select {
+			case input <- "hello\n":
+			case <-stopped:
+				return
+			}
+		}
+	}()
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-producer:
+	case <-time.After(10 * time.Second):
+		t.Fatal("producer still blocked after the command exited")
 	}
 }

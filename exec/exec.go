@@ -14,7 +14,7 @@ import (
 type Cmd struct {
 	*exec.Cmd
 
-	stdinDone chan struct{}
+	stdinStop chan struct{}
 }
 
 // Command parses an executable name and arguments with single or double quotes.
@@ -68,9 +68,9 @@ func (c *Cmd) CombinedOutput() ([]byte, error) {
 }
 
 func (c *Cmd) finishChannels() {
-	if c.stdinDone != nil {
-		close(c.stdinDone)
-		c.stdinDone = nil
+	if c.stdinStop != nil {
+		close(c.stdinStop)
+		c.stdinStop = nil
 	}
 	if stdout, ok := c.Stdout.(*lineOutput); ok {
 		stdout.finish()
@@ -107,15 +107,25 @@ func (c *Cmd) StderrChannel() (chan string, error) {
 }
 
 // StdinChannel returns a channel for writing standard input. Close the channel
-// to deliver EOF to the command after the last write.
+// to deliver EOF after the last write. Use StdinChannelWithDone when the
+// command can stop reading before the producer finishes.
 func (c *Cmd) StdinChannel() (chan string, error) {
+	ch, _, err := c.StdinChannelWithDone()
+	return ch, err
+}
+
+// StdinChannelWithDone also returns a signal that closes when the input
+// bridge stops. Select on the signal while sending to avoid a blocked producer.
+func (c *Cmd) StdinChannelWithDone() (chan string, <-chan struct{}, error) {
 	pipe, err := c.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ch, done := make(chan string, 100), make(chan struct{})
-	c.stdinDone = done
+	ch := make(chan string, 100)
+	stop, done := make(chan struct{}), make(chan struct{})
+	c.stdinStop = stop
 	go func() {
+		defer close(done)
 		defer pipe.Close()
 		for {
 			select {
@@ -126,12 +136,12 @@ func (c *Cmd) StdinChannel() (chan string, error) {
 				if _, err := io.WriteString(pipe, str); err != nil {
 					return
 				}
-			case <-done:
+			case <-stop:
 				return
 			}
 		}
 	}()
-	return ch, nil
+	return ch, done, nil
 }
 
 // lineOutput lets os/exec drain the pipe before Wait returns, even when the

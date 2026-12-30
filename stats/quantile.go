@@ -2,6 +2,7 @@ package stats
 
 import (
 	"math"
+	"math/big"
 
 	"github.com/twotwotwo/sorts"
 )
@@ -19,8 +20,11 @@ func (c valueCounts) Swap(i, j int)      { c[i], c[j] = c[j], c[i] }
 type Quantiler struct {
 	count map[float64]float64 // value -> count
 
-	n             uint64  // n
-	min, max, sum float64 // sum
+	n             uint64
+	min, max, sum float64
+	hasNaN        bool
+	overflowSum   *big.Rat // Widen the sum only after finite values cause overflow.
+	overflowInf   float64  // Explicit infinities received after widening.
 
 	// for sorting
 	counts    []valueCount // value, count
@@ -47,16 +51,32 @@ func (stats *Quantiler) Reset() {
 	stats.min = 0
 	stats.max = 0
 	stats.sum = 0
+	stats.hasNaN = false
+	stats.overflowSum = nil
+	stats.overflowInf = 0
 	stats.counts = stats.counts[:0]
 	stats.accCounts = stats.accCounts[:0]
 	stats.sorted = false
 }
 
-// Add adds a new element
+// Add adds one observation. NaN counts as an observation and propagates to the
+// sum, mean and quantiles. Min and Max skip NaN if another value is present.
 func (stats *Quantiler) Add(value float64) {
 	stats.n++
-	stats.sum += value
-	stats.count[value]++
+	sum := stats.sum + value
+	if stats.overflowSum == nil && math.IsInf(sum, 0) && !math.IsInf(stats.sum, 0) && !math.IsInf(value, 0) {
+		stats.overflowSum = new(big.Rat).SetFloat64(stats.sum)
+	}
+	if stats.overflowSum != nil {
+		switch {
+		case math.IsInf(value, 0):
+			stats.overflowInf += value
+		case !math.IsNaN(value):
+			var term big.Rat
+			stats.overflowSum.Add(stats.overflowSum, term.SetFloat64(value))
+		}
+	}
+	stats.sum = sum
 
 	if stats.n == 1 || math.IsNaN(stats.max) || value > stats.max {
 		stats.max = value
@@ -65,6 +85,11 @@ func (stats *Quantiler) Add(value float64) {
 		stats.min = value
 	}
 
+	if math.IsNaN(value) {
+		stats.hasNaN = true
+		return
+	}
+	stats.count[value]++
 	stats.sorted = false
 }
 
@@ -112,7 +137,16 @@ func (stats *Quantiler) Sum() float64 {
 
 // Mean returns mean
 func (stats *Quantiler) Mean() float64 {
-	return float64(stats.sum) / float64(stats.n)
+	if stats.overflowSum == nil || stats.hasNaN {
+		return stats.sum / float64(stats.n)
+	}
+	if stats.overflowInf != 0 {
+		return stats.overflowInf
+	}
+	var divisor, mean big.Rat
+	mean.Quo(stats.overflowSum, divisor.SetUint64(stats.n))
+	value, _ := mean.Float64()
+	return value
 }
 
 // Q2 returns Q2
@@ -122,6 +156,9 @@ func (stats *Quantiler) Q2() float64 {
 
 // Median returns median
 func (stats *Quantiler) Median() float64 {
+	if stats.hasNaN {
+		return math.NaN()
+	}
 	if !stats.sorted {
 		stats.sort()
 	}
@@ -147,6 +184,9 @@ func (stats *Quantiler) Median() float64 {
 
 // Q1 returns Q1
 func (stats *Quantiler) Q1() float64 {
+	if stats.hasNaN {
+		return math.NaN()
+	}
 	if !stats.sorted {
 		stats.sort()
 	}
@@ -180,6 +220,9 @@ func (stats *Quantiler) Q1() float64 {
 
 // Q3 returns Q3
 func (stats *Quantiler) Q3() float64 {
+	if stats.hasNaN {
+		return math.NaN()
+	}
 	if !stats.sorted {
 		stats.sort()
 	}
@@ -258,6 +301,9 @@ func (stats *Quantiler) getValue(even bool, iMedianL uint64, iMedianR uint64) fl
 func (stats *Quantiler) Percentile(percent float64) float64 {
 	if !(percent > 0 && percent <= 100) {
 		panic("invalid percentile")
+	}
+	if stats.hasNaN {
+		return math.NaN()
 	}
 	if !stats.sorted {
 		stats.sort()

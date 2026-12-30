@@ -186,3 +186,49 @@ func TestQuantilerPercentileNearRank(t *testing.T) {
 		}
 	}
 }
+
+func TestQuantilerNaN(t *testing.T) {
+	q := NewQuantiler()
+	for _, v := range []float64{1, 2, math.NaN(), 3, 4} {
+		q.Add(v)
+	}
+	for _, got := range []float64{q.Q1(), q.Median(), q.Q3(), q.Percentile(100), q.Mean()} {
+		if !math.IsNaN(got) {
+			t.Fatalf("statistic = %g, want NaN", got)
+		}
+	}
+	if q.Count() != 5 || q.Min() != 1 || q.Max() != 4 {
+		t.Fatalf("count/min/max = %d/%g/%g", q.Count(), q.Min(), q.Max())
+	}
+	q.Reset()
+	q.Add(2)
+	if q.Median() != 2 {
+		t.Fatalf("median after Reset = %g", q.Median())
+	}
+}
+
+func TestMeanWithOverflowingSum(t *testing.T) {
+	q := NewQuantiler()
+	q.Add(math.MaxFloat64)
+	q.Add(math.MaxFloat64)
+	if got := q.Mean(); got != math.MaxFloat64 {
+		t.Fatalf("mean = %g, want %g", got, math.MaxFloat64)
+	}
+	q.Add(-math.MaxFloat64)
+	if got := q.Mean(); got != math.MaxFloat64/3 {
+		t.Fatalf("mean = %g, want %g", got, math.MaxFloat64/3)
+	}
+	q.Add(-math.MaxFloat64)
+	if got := q.Mean(); got != 0 {
+		t.Fatalf("mean after cancellation = %g, want 0", got)
+	}
+	q.Add(math.Inf(-1))
+	if got := q.Mean(); !math.IsInf(got, -1) {
+		t.Fatalf("mean after -Inf = %g", got)
+	}
+	q.Reset()
+	q.Add(9)
+	if q.Mean() != 9 {
+		t.Fatalf("mean after Reset = %g", q.Mean())
+	}
+}

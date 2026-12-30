@@ -2,48 +2,64 @@ package cliutil
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/klauspost/compress/zstd"
-	gzip "github.com/klauspost/pgzip"
 	"github.com/shenwei356/util/exec"
 	"github.com/shenwei356/xopen"
-	"github.com/ulikunitz/xz"
 )
 
 // ReadKVs reads key/value pairs from the first two tab-delimited columns.
 func ReadKVs(file string, ignoreCase bool) (kvs map[string]string, err error) {
 	kvs = make(map[string]string)
-	src, finish, err := openKVInput(file)
-	if err != nil {
-		return kvs, err
-	}
-	if finish != nil {
+	var reader *xopen.Reader
+	if isStdin(file) {
+		// Hide Close so the decoder leaves the caller's stdin open.
+		reader, err = xopen.Buf(struct{ io.Reader }{os.Stdin})
+	} else if command, ok := strings.CutPrefix(file, "|"); ok {
+		cmd, commandErr := exec.Command(command)
+		if commandErr != nil {
+			return kvs, commandErr
+		}
+		pipe, pipeErr := cmd.StdoutPipe()
+		if pipeErr != nil {
+			return kvs, pipeErr
+		}
+		if err = cmd.Start(); err != nil {
+			return kvs, err
+		}
 		defer func() {
-			if closeErr := finish(); err == nil {
-				err = closeErr
+			_ = pipe.Close()
+			if err != nil {
+				_ = cmd.Process.Kill()
+			}
+			waitErr := cmd.Wait()
+			if err == nil {
+				err = waitErr
 			}
 		}()
+		reader, err = xopen.Buf(struct{ io.Reader }{pipe})
+	} else {
+		reader, err = xopen.Ropen(file)
 	}
-
-	reader, closeDecoder, err := kvReader(src)
+	if err == xopen.ErrNoContent {
+		return kvs, nil
+	}
 	if err != nil {
 		return kvs, err
 	}
-	if closeDecoder != nil {
-		defer closeDecoder()
-	}
-	for first := true; ; first = false {
+	defer func() {
+		if closeErr := reader.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+
+	for {
 		line, readErr := reader.ReadString('\n')
 		if readErr != nil && readErr != io.EOF {
 			return kvs, readErr
-		}
-		if first {
-			line = strings.TrimPrefix(line, "\uFEFF")
 		}
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if key, rest, ok := strings.Cut(line, "\t"); ok {
@@ -56,70 +72,6 @@ func ReadKVs(file string, ignoreCase bool) (kvs map[string]string, err error) {
 		if readErr == io.EOF {
 			return kvs, nil
 		}
-	}
-}
-
-func openKVInput(file string) (io.Reader, func() error, error) {
-	if isStdin(file) {
-		return os.Stdin, nil, nil
-	}
-	if command, ok := strings.CutPrefix(file, "|"); ok {
-		cmd, err := exec.Command(command)
-		if err != nil {
-			return nil, nil, err
-		}
-		pipe, err := cmd.StdoutPipe()
-		if err != nil {
-			return nil, nil, err
-		}
-		if err = cmd.Start(); err != nil {
-			return nil, nil, err
-		}
-		return pipe, func() error {
-			pipe.Close()
-			return cmd.Wait()
-		}, nil
-	}
-	src, err := xopen.XReader(file)
-	if err != nil {
-		return nil, nil, err
-	}
-	if closer, ok := src.(io.Closer); ok {
-		return src, closer.Close, nil
-	}
-	return src, nil, nil
-}
-
-// Select the decoder before reading lines so a first-read error cannot be
-// mistaken for a clean empty stream.
-func kvReader(src io.Reader) (*bufio.Reader, func(), error) {
-	const bufSize = 64 << 10
-	reader := bufio.NewReaderSize(src, bufSize)
-	magic, err := reader.Peek(6)
-	if err != nil && err != io.EOF {
-		return nil, nil, err
-	}
-	switch {
-	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
-		decoder, err := gzip.NewReader(reader)
-		if err != nil {
-			return nil, nil, err
-		}
-		return bufio.NewReaderSize(decoder, bufSize), func() { decoder.Close() }, nil
-	case bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		decoder, err := zstd.NewReader(reader)
-		if err != nil {
-			return nil, nil, err
-		}
-		return bufio.NewReaderSize(decoder, bufSize), decoder.Close, nil
-	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X', 'Z', 0}):
-		decoder, err := xz.NewReader(reader)
-		if err != nil {
-			return nil, nil, err
-		}
-		return bufio.NewReaderSize(decoder, bufSize), nil, nil
-	default:
-		return reader, nil, nil
 	}
 }
 

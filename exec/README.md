@@ -13,7 +13,9 @@ embedded `Cmd` field.
 - Open channels before starting the command. Use the wrapper's `Run` or
   `Start` and `Wait` methods to manage their lifetime.
 - Close the channel from `StdinChannel` after sending the final input to
-  deliver EOF.
+  deliver EOF. Use `StdinChannelWithDone` if the command can exit or stop
+  reading before the final input. Select on the done signal alongside sends
+  to let the producer stop when the input bridge closes.
 - Read `StdoutChannel` and `StderrChannel` until they close. Each channel
   preserves line endings and includes a final partial line. You can consume
   output while the command runs or after it finishes. Pending output is buffered
