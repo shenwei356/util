@@ -51,6 +51,8 @@ func (c *Cmd) Run() error {
 
 func (c *Cmd) Output() ([]byte, error) {
 	if c.Stdout != nil {
+		// Still release channel bridges when os/exec rejects the call.
+		defer c.finishChannels()
 		return c.Cmd.Output()
 	}
 	output, err := c.Cmd.Output()
@@ -60,6 +62,7 @@ func (c *Cmd) Output() ([]byte, error) {
 
 func (c *Cmd) CombinedOutput() ([]byte, error) {
 	if c.Stdout != nil || c.Stderr != nil {
+		defer c.finishChannels()
 		return c.Cmd.CombinedOutput()
 	}
 	output, err := c.Cmd.CombinedOutput()

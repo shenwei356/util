@@ -127,6 +127,9 @@ func (stats *Quantiler) Min() float64 {
 
 // Max returns the maxinimum length
 func (stats *Quantiler) Max() float64 {
+	if stats.n == 0 {
+		return 0
+	}
 	return stats.max
 }
 
