@@ -1,4 +1,4 @@
-// Copyright 2014 Wei Shen (shenwei356@gmail.com). All rights reserved.
+// Copyright 2014-2027 Wei Shen (shenwei356@gmail.com). All rights reserved.
 // Use of this source code is governed by a MIT-license
 // that can be found in the LICENSE file.
 
@@ -81,27 +81,16 @@ func (b ByteSize) String() string {
 	return fmt.Sprintf("%.2f", b)
 }
 
-// BytesizeRegexp is the regexp object for ByteSize Text. The REGEXP is:
-//
-//	(?i)^\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$
-//
-// Example:
-//
-//	data["1234.2 kb"] = 1263820.80    // lower case
-//	data["-1234.2 kb"] = -1263820.80  // lower case
-//	data[" 1234.2  kb "] = 1263820.80 // space
-//	data["1234.2 k"] = 1263820.80     // simple unit
-//	data["1234.2 "] = 1234.2          // no unit
-//	data[" kb "] = -1                 // illegal value
-//	data["- kb"] = -1                 // illegal value
-//	data["1234.2 aB"] = -1            // illegal unit
-//	data["1234.2 Packages"] = -1      // illegal unit
-var BytesizeRegexp = regexp.MustCompile(`(?i)^\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$`)
+// BytesizeRegexp matches the plain decimal form of a byte size with an optional unit.
+var BytesizeRegexp = regexp.MustCompile(`(?i)^\s*((?:\d+(?:\.\d*)?|\.\d+))\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$`)
 
-// ErrText is error information for Illegal byte size text
+// ErrText is the error message for invalid byte size text.
 var ErrText = "illegal bytesize text"
 
-// Parse parses ByteSize Text to ByteSize object
+// Parse parses a non-negative number with an optional binary unit from B to YB.
+// Unit letters are case-insensitive, and the trailing B is optional.
+// Whitespace is allowed around the input and between the number and unit.
+// Fractional bytes are truncated. A missing number or overflow returns an error.
 //
 // Example
 //
@@ -109,100 +98,83 @@ var ErrText = "illegal bytesize text"
 //	if err != nil {
 //	    fmt.Println(err)
 //	}
-//	fmt.Printf("%.0f bytes\n", size)
-func Parse(sizeText []byte) (ByteSize, error) {
-	subs := BytesizeRegexp.FindSubmatch(sizeText)
-	if subs == nil {
+//	fmt.Printf("%d bytes\n", size)
+func Parse(sizeText []byte) (uint64, error) {
+	val := strings.TrimSpace(string(sizeText))
+	n := len(val)
+	if n == 0 {
 		return 0, errors.New(ErrText)
 	}
+	if val[n-1] == 'B' || val[n-1] == 'b' {
+		n--
+	}
 
-	size, err := strconv.ParseFloat(string(subs[1]), 64)
+	var shift uint
+	if n > 0 {
+		// A unit prefix must touch the trailing B when both are present.
+		unit := val[n-1]
+		if unit >= 'a' && unit <= 'z' {
+			unit -= 'a' - 'A'
+		}
+		if i := strings.IndexByte("KMGTPEZY", unit); i >= 0 {
+			shift = 10 * uint(i+1)
+			n--
+		}
+	}
+	size, err := parseBytes(strings.TrimSpace(val[:n]), shift)
 	if err != nil {
 		return 0, errors.New(ErrText)
 	}
-	unit := strings.ToUpper(string(subs[2]))
-
-	switch unit {
-	case "B", "":
-		size = size * float64(B)
-	case "KB", "K":
-		size = size * float64(KB)
-	case "MB", "M":
-		size = size * float64(MB)
-	case "GB", "G":
-		size = size * float64(GB)
-	case "TB", "T":
-		size = size * float64(TB)
-	case "PB", "P":
-		size = size * float64(PB)
-	case "EB", "E":
-		size = size * float64(EB)
-	case "ZB", "Z":
-		size = size * float64(ZB)
-	case "YB", "Y":
-		size = size * float64(YB)
-	}
-
-	if math.IsInf(size, 0) {
-		return 0, errors.New(ErrText)
-	}
-
-	return ByteSize(size), nil
+	return size, nil
 }
 
-// ParseByteSize parses a number with an optional B, K, M, or G suffix.
-// Fractions are truncated to whole bytes and negative sizes return zero.
-func ParseByteSize(val string) (int, error) {
-	val = strings.TrimSpace(val)
-	if val == "" {
-		return 0, nil
-	}
-	unit := int64(1)
-	number := val
-	switch val[len(val)-1] {
-	case 'B', 'b':
-		number = val[:len(val)-1]
-	case 'K', 'k':
-		unit, number = 1<<10, val[:len(val)-1]
-	case 'M', 'm':
-		unit, number = 1<<20, val[:len(val)-1]
-	case 'G', 'g':
-		unit, number = 1<<30, val[:len(val)-1]
-	}
-	number = strings.TrimSpace(number)
-	if number == "" {
-		return 0, nil
+// ParseByteSize parses a byte size using Parse.
+//
+// Deprecated: Use Parse for new code.
+func ParseByteSize(val string) (uint64, error) {
+	return Parse([]byte(val))
+}
+
+// parseBytes scales by 2^shift before truncating to whole bytes.
+func parseBytes(number string, shift uint) (uint64, error) {
+	if number == "" || number[0] == '-' {
+		return 0, fmt.Errorf("invalid byte size: %q", number)
 	}
 
-	// Plain integers are common and do not need arbitrary-precision scaling.
-	if integer, err := strconv.ParseInt(number, 10, strconv.IntSize); err == nil {
-		if integer <= 0 {
-			return 0, nil
-		}
-		if integer > int64(^uint(0)>>1)/unit {
-			return 0, fmt.Errorf("byte size out of range: %s", val)
-		}
-		return int(integer * unit), nil
+	// Parse integers as decimal even when they have leading zeros.
+	digits := strings.TrimPrefix(number, "+")
+	integer, err := strconv.ParseUint(digits, 10, 64)
+	if err == nil && integer > math.MaxUint64>>shift {
+		return 0, fmt.Errorf("byte size out of range: %s", number)
+	}
+	if err == nil {
+		return integer << shift, nil
+	}
+	// ParseUint can report overflow before it reaches a decimal point or exponent.
+	if errors.Is(err, strconv.ErrRange) && strings.IndexFunc(digits, func(r rune) bool {
+		return r < '0' || r > '9'
+	}) < 0 {
+		return 0, fmt.Errorf("byte size out of range: %s", number)
 	}
 
-	// Keep the accepted float syntax, then scale exactly before truncating.
-	size, err := strconv.ParseFloat(number, 64)
-	if err != nil || math.IsNaN(size) || math.IsInf(size, 0) {
-		return 0, fmt.Errorf("invalid byte size: %s", val)
+	// Validate float syntax before using a rational to avoid rounding at uint64 limits.
+	value, err := strconv.ParseFloat(number, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, fmt.Errorf("invalid byte size: %q", number)
 	}
-	if size <= 0 {
+	if value == 0 {
+		// Even the largest unit cannot turn a float64 underflow into a whole byte.
 		return 0, nil
 	}
-
 	var exact big.Rat
 	if _, ok := exact.SetString(number); !ok {
-		return 0, fmt.Errorf("invalid byte size: %s", val)
+		return 0, fmt.Errorf("invalid byte size: %q", number)
 	}
 	var whole big.Int
-	whole.Mul(exact.Num(), big.NewInt(unit))
+	whole.Lsh(exact.Num(), shift)
 	whole.Quo(&whole, exact.Denom())
-	if !whole.IsInt64() || int64(int(whole.Int64())) != whole.Int64() {
-		return 0, fmt.Errorf("byte size out of range: %s", val)
+	if !whole.IsUint64() {
+		return 0, fmt.Errorf("byte size out of range: %s", number)
 	}
-	return int(whole.Int64()), nil
+	return whole.Uint64(), nil
 }

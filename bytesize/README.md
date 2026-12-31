@@ -1,54 +1,37 @@
 bytesize
 ========
 
-Package for providing a way to show readable values of byte sizes by reediting
-the code from http://golang.org/doc/effective_go.html. It could also parsing
-byte size text to ByteSize object.
+Format byte sizes for display and parse size strings into whole byte counts.
 
 Usage
--------
+-----
 
-	fmt.Printf("1024 bytes\t%v\n", bytesize.ByteSize(1024))
-	fmt.Printf("13146111 bytes\t%v\n", bytesize.ByteSize(13146111))
+    fmt.Println(bytesize.ByteSize(1024))     // 1.00 KB
+    fmt.Println(bytesize.ByteSize(13146111)) // 12.54 MB
 
-    // parsing
-	size, err := bytesize.Parse([]byte("1.5 KB"))
-	if err != nil {
-		fmt.Println(err)
-	}
-	fmt.Printf("\n%.0f bytes\n", size)
-
-
-Result:
-
-    1024 bytes         1.00 KB
-    13146111 bytes    12.54 MB
-
-    1536 bytes
-
-REGEXP for ByteSize Text
-----------------------------
-
-    (?i)^\s*(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([KMGTPEZY]?B|[BKMGTPEZY]|)\s*$
-
-Example:
-
-    data["1234.2 kb"] = 1263820.80     lower case
-    data["-1234.2 kb"] = -1263820.80   lower case
-    data[" 1234.2  kb "] = 1263820.80  space
-    data["1234.2 k"] = 1263820.80      simple unit
-    data["1234.2 "] = 1234.2           no unit
-    data[" kb "] = -1                  illegal value
-    data["- kb"] = -1                  illegal value
-    data["1234.2 aB"] = -1             illegal unit
-    data["1234.2 Packages"] = -1       illegal unit
-
+    size, err := bytesize.Parse([]byte("1.5 KB"))
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+    fmt.Printf("%d bytes\n", size) // 1536 bytes
 
 Integer byte counts
 -------------------
 
-`ParseByteSize` returns an `int` and accepts the optional binary suffix
-`B`, `K`, `M`, or `G` without regard to case. For example, `1.5K` returns
-`1536`. Fractional bytes are truncated and negative sizes return zero.
-Non-finite values and sizes that exceed the platform's `int` range return
-an error.
+Use `Parse` to get a `uint64` byte count. It accepts a non-negative
+number with an optional case-insensitive binary unit from `B` to `YB`.
+For example, `1.5K` and `1.5 KB` both return `1536`. Units use powers of 1024,
+so `1 GB` is 1073741824 bytes.
+
+Whitespace around the input and between the number and unit is allowed.
+Numeric forms such as `+42` and `1e3K` are also accepted.
+
+`Parse` truncates fractional bytes after applying the unit. It returns an
+error for an empty value, a bare unit such as `B`, or a result that exceeds
+`uint64`. An explicit zero such as `0B` is valid.
+
+`ParseByteSize` is deprecated and delegates to `Parse`.
+
+Use `ByteSize(size)` to format a parsed count for display. If a caller needs an
+`int`, check that the count fits before converting it.
