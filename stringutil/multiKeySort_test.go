@@ -136,3 +136,30 @@ func TestMultiKeySortFallbacks(t *testing.T) {
 		})
 	}
 }
+
+func TestMultiKeySorterSortStable(t *testing.T) {
+	groups := []string{"B", "a", "A", "b"}
+	numbers := []string{"1", "01", "2", "NaN", "bad"}
+	// Exercise quicksort with many ties and enough rows for parallel sorting.
+	rows := make([][]string, 20000)
+	for i := range rows {
+		rows[i] = []string{groups[i%len(groups)], numbers[i%len(numbers)]}
+	}
+	for _, reverse := range []bool{false, true} {
+		keys := []SortType{{Index: 0, IgnoreCase: true}, {Index: 1, Number: true, Reverse: reverse}}
+		want := NewMultiKeySorter(rows, keys)
+		sort.Stable(want)
+
+		got := NewMultiKeySorter(rows, keys)
+		// SortStable must use original indices as the tie-breaker.
+		for i := 0; i < got.Len()/2; i++ {
+			got.Swap(i, got.Len()-1-i)
+		}
+		got.SortStable()
+		for i, row := range want.Order() {
+			if got.Order()[i] != row {
+				t.Fatalf("reverse=%v at position %d: got row %d, want %d", reverse, i, got.Order()[i], row)
+			}
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/araddon/dateparse"
+	"github.com/twotwotwo/sorts"
 )
 
 // SortType defines the sort type
@@ -92,8 +93,31 @@ func (s *MultiKeySorter) Order() []int { return s.order }
 func (s *MultiKeySorter) Len() int      { return len(s.order) }
 func (s *MultiKeySorter) Swap(i, j int) { s.order[i], s.order[j] = s.order[j], s.order[i] }
 func (s *MultiKeySorter) Less(i, j int) bool {
-	a, b := s.order[i], s.order[j]
+	return s.lessRows(s.order[i], s.order[j])
+}
+
+func (s *MultiKeySorter) lessRows(a, b int) bool {
 	return lessByKeys(s.types, s.rows[a], s.rows[b], s.numbers, a, b)
+}
+
+// SortStable sorts the row permutation, breaking ties by the original row
+// index even if the permutation has already been reordered. It can use
+// multiple CPUs for large inputs.
+func (s *MultiKeySorter) SortStable() {
+	sorts.Quicksort(multiKeyInputOrder{s})
+}
+
+type multiKeyInputOrder struct {
+	*MultiKeySorter
+}
+
+func (s multiKeyInputOrder) Less(i, j int) bool {
+	a, b := s.order[i], s.order[j]
+	if a < b {
+		// The earlier row goes first unless the later row has a smaller key.
+		return !s.lessRows(b, a)
+	}
+	return s.lessRows(a, b)
 }
 
 // Both entry points use the same comparison rules. The legacy list parses

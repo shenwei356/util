@@ -43,6 +43,7 @@ func main() {
 
 	sorter := stringutil.NewMultiKeySorter(rows, keys)
 	sort.Stable(sorter)
+	// Alternatively, use sorter.SortStable() in place of sort.Stable(sorter).
 	for _, i := range sorter.Order() {
 		fmt.Println(strings.Join(rows[i], " "))
 	}
@@ -58,8 +59,37 @@ A 3 sample1
 B 100 sample1
 ```
 
-`NewMultiKeySorter` parses numeric columns once and sorts a permutation of
-the row indices. Treat the slice returned by `Order` as read-only.
+`NewMultiKeySorter` parses numeric columns once. Sorting rearranges the row
+indices and leaves `rows` in its original order. In this example, `Order()`
+returns `[3, 1, 2, 0]`, so the loop reads `rows[3]` first and follows the
+remaining indices in sorted order. Treat the slice returned by `Order()` as
+read-only.
+
+Use `sorter.SortStable()` to preserve the original order of tied rows even
+after reordering the permutation. It can sort large inputs in parallel.
+
+To use `slices.SortStableFunc`, import `slices` and replace `sort.Stable(sorter)`
+and the printing loop with the following code. Keep the newly created sorter
+in its initial order so `sorter.Less(i, j)` compares the rows at original
+indices `i` and `j` while `slices.SortStableFunc` sorts a copy of those indices.
+Remove the `sort` import if it is unused.
+
+```go
+order := slices.Clone(sorter.Order())
+slices.SortStableFunc(order, func(i, j int) int {
+	switch {
+	case sorter.Less(i, j):
+		return -1
+	case sorter.Less(j, i):
+		return 1
+	default:
+		return 0
+	}
+})
+for _, i := range order {
+	fmt.Println(strings.Join(rows[i], " "))
+}
+```
 
 To sort a `MultiKeyStringSliceList` in place with the same rows and keys, replace
 the sorter and loop above with the following code.
