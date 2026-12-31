@@ -17,14 +17,18 @@ func (c valueCounts) Len() int           { return len(c) }
 func (c valueCounts) Less(i, j int) bool { return c[i].Value < c[j].Value }
 func (c valueCounts) Swap(i, j int)      { c[i], c[j] = c[j], c[i] }
 
+// finiteSumShift scales every finite float64 to an integer, including subnormals.
+const finiteSumShift = 1074
+
 type Quantiler struct {
 	count map[float64]float64 // value -> count
 
-	n             uint64
-	min, max, sum float64
-	hasNaN        bool
-	overflowSum   *big.Rat // Widen the sum only after finite values cause overflow.
-	overflowInf   float64  // Explicit infinities received after widening.
+	n         uint64
+	min, max  float64
+	hasNaN    bool
+	infinite  float64 // The sum of explicit infinities, independent of finite values.
+	finiteSum big.Int // Exact sum in units of the smallest positive float64.
+	sumTerm   big.Int // Scratch space reused for each finite observation.
 
 	// for sorting
 	counts    []valueCount // value, count
@@ -50,10 +54,9 @@ func (stats *Quantiler) Reset() {
 	stats.n = 0
 	stats.min = 0
 	stats.max = 0
-	stats.sum = 0
 	stats.hasNaN = false
-	stats.overflowSum = nil
-	stats.overflowInf = 0
+	stats.infinite = 0
+	stats.finiteSum.SetInt64(0)
 	stats.counts = stats.counts[:0]
 	stats.accCounts = stats.accCounts[:0]
 	stats.sorted = false
@@ -63,20 +66,6 @@ func (stats *Quantiler) Reset() {
 // sum, mean and quantiles. Min and Max skip NaN if another value is present.
 func (stats *Quantiler) Add(value float64) {
 	stats.n++
-	sum := stats.sum + value
-	if stats.overflowSum == nil && math.IsInf(sum, 0) && !math.IsInf(stats.sum, 0) && !math.IsInf(value, 0) {
-		stats.overflowSum = new(big.Rat).SetFloat64(stats.sum)
-	}
-	if stats.overflowSum != nil {
-		switch {
-		case math.IsInf(value, 0):
-			stats.overflowInf += value
-		case !math.IsNaN(value):
-			var term big.Rat
-			stats.overflowSum.Add(stats.overflowSum, term.SetFloat64(value))
-		}
-	}
-	stats.sum = sum
 
 	if stats.n == 1 || math.IsNaN(stats.max) || value > stats.max {
 		stats.max = value
@@ -89,8 +78,32 @@ func (stats *Quantiler) Add(value float64) {
 		stats.hasNaN = true
 		return
 	}
+	if math.IsInf(value, 0) {
+		stats.infinite += value
+	} else if value != 0 && !stats.hasNaN && stats.infinite == 0 {
+		stats.addFinite(value)
+	}
 	stats.count[value]++
 	stats.sorted = false
+}
+
+// addFinite accumulates the binary significand at its exact position.
+func (stats *Quantiler) addFinite(value float64) {
+	bits := math.Float64bits(value)
+	exponent := uint(bits>>52) & 0x7ff
+	significand := bits & ((1 << 52) - 1)
+	if exponent != 0 {
+		// Normal values have an implicit leading bit. Subnormals are unshifted.
+		significand |= 1 << 52
+		exponent--
+	}
+	stats.sumTerm.SetUint64(significand)
+	stats.sumTerm.Lsh(&stats.sumTerm, exponent)
+	if bits>>63 != 0 {
+		stats.finiteSum.Sub(&stats.finiteSum, &stats.sumTerm)
+	} else {
+		stats.finiteSum.Add(&stats.finiteSum, &stats.sumTerm)
+	}
 }
 
 func (stats *Quantiler) sort() {
@@ -133,22 +146,36 @@ func (stats *Quantiler) Max() float64 {
 	return stats.max
 }
 
-// Sum returns the sum
+// Sum returns the sum, rounded to float64.
 func (stats *Quantiler) Sum() float64 {
-	return stats.sum
+	return stats.scaledSum(1)
 }
 
-// Mean returns mean
+// Mean returns the arithmetic mean, or NaN if no values were added.
 func (stats *Quantiler) Mean() float64 {
-	if stats.overflowSum == nil || stats.hasNaN {
-		return stats.sum / float64(stats.n)
+	if stats.n == 0 {
+		return math.NaN()
 	}
-	if stats.overflowInf != 0 {
-		return stats.overflowInf
+	return stats.scaledSum(stats.n)
+}
+
+// scaledSum divides before rounding so an overflowing sum can yield a finite mean.
+func (stats *Quantiler) scaledSum(divisor uint64) float64 {
+	if stats.hasNaN {
+		return math.NaN()
 	}
-	var divisor, mean big.Rat
-	mean.Quo(stats.overflowSum, divisor.SetUint64(stats.n))
-	value, _ := mean.Float64()
+	if stats.infinite != 0 {
+		return stats.infinite
+	}
+	if stats.finiteSum.Sign() == 0 {
+		return 0
+	}
+	var denominator big.Int
+	denominator.SetUint64(divisor)
+	denominator.Lsh(&denominator, finiteSumShift)
+	var result big.Rat
+	result.SetFrac(&stats.finiteSum, &denominator)
+	value, _ := result.Float64()
 	return value
 }
 

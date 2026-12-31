@@ -232,3 +232,45 @@ func TestMeanWithOverflowingSum(t *testing.T) {
 		t.Fatalf("mean after Reset = %g", q.Mean())
 	}
 }
+
+func TestQuantilerSumAndMean(t *testing.T) {
+	m, inf, nan := math.MaxFloat64, math.Inf(1), math.NaN()
+	tiny := math.SmallestNonzeroFloat64
+	q := NewQuantiler()
+	for _, tc := range []struct {
+		name      string
+		data      []float64
+		sum, mean float64
+	}{
+		{"overflow then infinity", []float64{m, m, -inf}, -inf, -inf},
+		{"infinity first", []float64{-inf, m, m}, -inf, -inf},
+		{"finite overflow", []float64{m, m}, inf, m},
+		{"overflow then cancellation", []float64{m, m, -m, -m}, 0, 0},
+		{"lost low bit", []float64{1e16, 1, -1e16}, 1, 1.0 / 3},
+		{"subnormal retained", []float64{1, -tiny, -1}, -tiny, math.Copysign(0, -1)},
+		{"opposite infinities", []float64{inf, -inf}, nan, nan},
+		{"NaN with infinity", []float64{inf, nan}, nan, nan},
+		{"empty", nil, 0, nan},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q.Reset()
+			for _, v := range tc.data {
+				q.Add(v)
+			}
+			for _, check := range []struct {
+				name      string
+				got, want float64
+			}{
+				{"Sum", q.Sum(), tc.sum},
+				{"Mean", q.Mean(), tc.mean},
+			} {
+				if math.IsNaN(check.want) && math.IsNaN(check.got) {
+					continue
+				}
+				if math.Float64bits(check.got) != math.Float64bits(check.want) {
+					t.Errorf("%s() = %g, want %g", check.name, check.got, check.want)
+				}
+			}
+		})
+	}
+}
