@@ -69,10 +69,11 @@ Use `sorter.SortStable()` to preserve the original order of tied rows even
 after reordering the permutation. It can sort large inputs in parallel.
 
 To use `slices.SortStableFunc`, import `slices` and replace `sort.Stable(sorter)`
-and the printing loop with the following code. Keep the newly created sorter
-in its initial order so `sorter.Less(i, j)` compares the rows at original
-indices `i` and `j` while `slices.SortStableFunc` sorts a copy of those indices.
-Remove the `sort` import if it is unused.
+and the printing loop with the following code. Do not call `Swap` or
+`sort.Stable` on the sorter beforehand: `sorter.Less(i, j)` treats `i` and `j`
+as original row indices, which is only correct while the sorter's internal
+permutation is the identity. `slices.SortStableFunc` sorts a separate clone, so
+the sorter itself is not modified. Remove the `sort` import if it is unused.
 
 ```go
 order := slices.Clone(sorter.Order())
